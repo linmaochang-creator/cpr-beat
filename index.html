@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>CPR 按壓節拍辨識（1 分鐘）</title>
+<style>
+:root{--bg:#0f1419;--card:#1b232c;--tx:#e8eef4;--mut:#8a98a6;--ok:#2ecc71;--warn:#f1c40f;--bad:#e74c3c;--acc:#e8392b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;padding:14px;max-width:560px;margin:auto}
+h1{font-size:19px;margin:4px 0 12px;text-align:center}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+.big{display:flex;justify-content:space-around;text-align:center}
+.big div span{display:block;font-size:12px;color:var(--mut)}
+.big b{font-size:40px;line-height:1.1}
+.prog{height:8px;background:#2a3541;border-radius:4px;overflow:hidden;margin:10px 0 4px}
+.prog i{display:block;height:100%;width:0;background:var(--acc)}
+#status{text-align:center;font-size:16px;min-height:24px;margin:6px 0}
+#dots{text-align:center;font-size:22px;letter-spacing:6px;min-height:26px;color:var(--ok)}
+#chart{width:100%;height:150px;display:block}
+.cap{font-size:11px;color:var(--mut);text-align:center;margin-top:2px}
+.cap2{font-size:13px;color:var(--mut);margin-bottom:8px}
+button{width:100%;border:0;border-radius:12px;padding:15px;font-size:18px;font-weight:700;color:#fff;background:var(--acc);margin-top:8px}
+button.sec{background:#34424f;font-size:15px;padding:11px}
+.meter{height:14px;background:#2a3541;border-radius:7px;position:relative;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--ok);width:0}
+.meter u{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+label{font-size:13px;color:var(--mut);display:block;margin:10px 0 4px}
+input[type=range]{width:100%}
+input[type=text]{width:100%;padding:11px;border-radius:10px;border:1px solid #2a3541;background:#0f1419;color:var(--tx);font-size:16px}
+details{margin-top:10px}
+summary{font-size:13px;color:var(--mut);cursor:pointer}
+#result{display:none}
+#result h2{margin:0 0 8px;font-size:18px}
+#result table{width:100%;border-collapse:collapse;font-size:15px}
+#result td{padding:5px 0;border-bottom:1px solid #2a3541}
+#result td:last-child{text-align:right;font-weight:700}
+.segs{display:flex;gap:4px;margin-top:10px}
+.segs div{flex:1;text-align:center;border-radius:8px;padding:6px 0;background:#2a3541;font-size:12px;color:var(--mut)}
+.segs b{display:block;font-size:17px;color:var(--tx)}
+#rank{margin-top:10px;padding:10px;border-radius:10px;background:#24313d;font-size:15px;display:none}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{margin:0;padding:9px;font-size:14px;background:#2a3541}
+.tabs button.on{background:var(--acc)}
+table.rk{width:100%;border-collapse:collapse;font-size:14px}
+table.rk th{color:var(--mut);font-weight:400;text-align:left;padding:4px 2px;font-size:12px}
+table.rk td{padding:7px 2px;border-bottom:1px solid #2a3541}
+table.rk tr.me td{background:#24313d}
+.hist{margin:8px 0;font-size:13px}
+.hist i{display:block;height:6px;border-radius:3px;margin-top:3px}
+.row2{display:flex;gap:8px}
+.row2 button{flex:1}
+.pulse{animation:p .15s}
+@keyframes p{from{transform:scale(1.25)}to{transform:scale(1)}}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<h1>CPR 按壓節拍辨識（1 分鐘）</h1>
+
+<div class="card">
+  <input type="text" id="name" maxlength="12" placeholder="姓名／暱稱（用來記錄與排名）" list="names" autocomplete="off">
+  <datalist id="names"></datalist>
+</div>
+
+<div class="card">
+  <div class="big">
+    <div><span>剩餘秒數</span><b id="time">60</b></div>
+    <div><span>按壓次數</span><b id="cnt">0</b></div>
+    <div><span>即時速率</span><b id="bpm">--</b></div>
+    <div><span>平均</span><b id="avg">--</b></div>
+  </div>
+  <div class="prog"><i id="pg"></i></div>
+  <div id="status">按「開始聆聽」，先做校準，再開始 60 秒按壓</div>
+  <div id="dots"></div>
+  <canvas id="chart"></canvas>
+  <div class="cap">橫軸 0–60 秒；每點＝一下的速率（下/分）；綠帶＝100–120；線＝近5下平均</div>
+</div>
+
+<div class="card" id="result">
+  <h2 id="rtitle"></h2>
+  <table id="rtable"></table>
+  <div class="segs" id="segs"></div>
+  <div class="cap">每 10 秒的速率（下/分）</div>
+  <div id="rank"></div>
+  <div id="rmsg" style="margin-top:10px"></div>
+</div>
+
+<div class="card">
+  <button id="start">🎤 開始聆聽</button>
+  <button class="sec" id="recal">🎯 重新校準（按 3 下試按）</button>
+  <button class="sec" id="skip">略過校準（用預設靈敏度）</button>
+  <button class="sec" id="stop">⏹ 提前結束並結算</button>
+  <button class="sec" id="reset">重新開始（歸零）</button>
+  <label>聲音強度（紅線為觸發門檻）</label>
+  <div class="meter"><i id="lvl"></i><u id="thr"></u></div>
+  <details>
+    <summary>進階微調（已自動校準時通常不用動）</summary>
+    <label>靈敏度：<span id="sv">5</span>（按不到就調高，亂跳就調低）</label>
+    <input type="range" id="sens" min="1" max="10" value="5">
+    <label>最短間隔：<span id="gv">250</span> ms（避免按下＋彈起兩聲重複計算）</label>
+    <input type="range" id="gap" min="150" max="400" step="10" value="250">
+    <button class="sec" id="tap">🖐 手動點擊測試（無麥克風時）</button>
+  </details>
+</div>
+
+<div class="card">
+  <div class="tabs">
+    <button id="tabRank" class="on">🏆 排行榜</button>
+    <button id="tabMe">📈 我的進步</button>
+  </div>
+  <div id="recBody"></div>
+  <div class="row2">
+    <button class="sec" id="exp">匯出 CSV</button>
+    <button class="sec" id="clr">清除全部紀錄</button>
+  </div>
+  <div class="cap">紀錄只存在這台裝置的瀏覽器；只有完整 60 秒的成績才會列入</div>
+</div>
+
+<script>
+const LOW=100, HIGH=120, DUR=60000, PAUSE=1500;
+const KEY='cprbeat.records.v1', NKEY='cprbeat.name';
+let ctx=null,node=null,stream=null,listening=false;
+let state='wait';            // wait 等第一下 / calib 校準中 / run 計時中 / done 已結算
+let times=[], t0=0, startWall=0, timer=0, wl=null;
+let cal=null, calThr=null, view='rank';
+const $=id=>document.getElementById(id);
+const color=b=>(b>=LOW&&b<=HIGH)?'#2ecc71':(b>=90&&b<=130)?'#f1c40f':'#e74c3c';
+
+// ---------- 麥克風與節拍偵測（AudioWorklet）----------
+const workletSrc=`
+class P extends AudioWorkletProcessor{
+  constructor(){super();this.slow=0.0008;this.prev=0;this.prevRms=0;this.last=-9;this.armed=true;
+    this.ratio=7;this.abs=0.004;this.gap=0.25;this.n=0;this.pk=0;this.fixed=null;
+    this.port.onmessage=e=>{const d=e.data;
+      if(d.ratio!==undefined)this.ratio=d.ratio;
+      if(d.gap!==undefined)this.gap=d.gap;
+      if(d.fixed!==undefined)this.fixed=d.fixed}}
+  process(inputs){
+    const ch=inputs[0][0]; if(!ch) return true;
+    let s=0,p=this.prev;
+    for(let i=0;i<ch.length;i++){const d=ch[i]-p;p=ch[i];s+=d*d}
+    this.prev=p;
+    const rms=Math.sqrt(s/ch.length);
+    const thr=this.fixed!=null?this.fixed:Math.max(this.slow*this.ratio,this.abs);
+    const t=currentTime;
+    if(this.armed && rms>thr && rms>this.prevRms*1.3 && (t-this.last)>this.gap){
+      this.last=t;this.armed=false;
+      this.port.postMessage({type:'onset',t:t});
+    } else if(!this.armed && rms<thr*0.6 && (t-this.last)>0.04){ this.armed=true }
+    if(rms<thr) this.slow+=(rms-this.slow)*0.01;
+    this.prevRms=rms;
+    if(rms>this.pk)this.pk=rms;
+    if(++this.n%4===0){ this.port.postMessage({type:'lvl',pk:this.pk,thr:thr}); this.pk=0 }
+    return true;
+  }
+}
+registerProcessor('onset-detector',P);`;
+
+async function startListen(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  }catch(e){ $('status').textContent='無法使用麥克風：請允許權限，且需用 https 開啟'; return false }
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  if(ctx.state==='suspended') await ctx.resume();
+  const url=URL.createObjectURL(new Blob([workletSrc],{type:'application/javascript'}));
+  await ctx.audioWorklet.addModule(url);
+  node=new AudioWorkletNode(ctx,'onset-detector');
+  node.port.onmessage=e=>{
+    const d=e.data;
+    if(d.type==='onset') onBeat(d.t*1000);
+    else if(d.type==='lvl'){
+      const sc=v=>Math.min(100,Math.max(0,(Math.log10(v+1e-5)+4)/3*100));
+      $('lvl').style.width=sc(d.pk)+'%';
+      $('thr').style.left=sc(d.thr)+'%';
+      if(state==='calib') calFrame(d.pk);
+    }
+  };
+  ctx.createMediaStreamSource(stream).connect(node);
+  listening=true;
+  applyParams();
+  return true;
+}
+function stopListen(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  if(ctx)ctx.close();
+  ctx=node=stream=null; listening=false;
+}
+function applyParams(){
+  const s=+$('sens').value,g=+$('gap').value;
+  $('sv').textContent=s; $('gv').textContent=g;
+  if(node) node.port.postMessage({ratio:12-s,gap:g/1000,fixed:calThr?calThr*(1+(5-s)*0.12):null});
+}
+$('sens').oninput=applyParams; $('gap').oninput=applyParams;
+
+async function lockScreen(){try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(e){}}
+function unlockScreen(){try{if(wl)wl.release()}catch(e){} wl=null}
+
+function ui(){
+  $('stop').style.display=state==='run'?'':'none';
+  $('recal').style.display=(listening&&state!=='run'&&state!=='calib')?'':'none';
+  $('skip').style.display=state==='calib'?'':'none';
+}
+
+// ---------- 自動校準：先安靜 1.2 秒量背景，再按 3 下試按 ----------
+function startCalib(){
+  state='calib'; calThr=null; applyParams();
+  cal={phase:'quiet',t0:performance.now(),noise:[],events:[],cur:null,lastStart:-1e9,T0:0,noiseHigh:0};
+  $('status').textContent='校準中：請先保持安靜 1 秒…';
+  $('dots').textContent='';
+  ui();
+}
+function renderDots(){
+  const k=cal?cal.events.length:0;
+  $('dots').textContent='●'.repeat(k)+'○'.repeat(3-k);
+}
+function calFrame(pk){
+  const c=cal; if(!c)return;
+  const now=performance.now();
+  if(c.phase==='quiet'){
+    c.noise.push(pk);
+    if(now-c.t0>=1200){
+      const s=c.noise.slice().sort((a,b)=>a-b);
+      c.noiseHigh=Math.max(s[Math.floor(s.length*0.95)]||0,0.0003);
+      c.T0=Math.max(c.noiseHigh*3,0.001);
+      c.phase='press'; c.t0=now;
+      $('status').textContent='請在按鍵上按 3 下（用正常按壓的力道與節奏）';
+      renderDots();
+    }
+    return;
+  }
+  if(c.cur){
+    if(pk>c.cur.max)c.cur.max=pk;
+    if(now-c.cur.start>=150){
+      c.events.push(c.cur.max); c.cur=null; renderDots();
+      if(c.events.length>=3){finishCalib();return}
+    }
+  }
+  if(!c.cur && pk>c.T0 && now-c.lastStart>350){ c.cur={start:now,max:pk}; c.lastStart=now }
+  if(now-c.t0>20000) calFail();
+}
+function finishCalib(){
+  const c=cal, mn=Math.min(...c.events);
+  calThr=Math.max(Math.sqrt(c.noiseHigh*mn),c.noiseHigh*1.8);
+  const snr=mn/c.noiseHigh;
+  cal=null; state='wait'; applyParams(); ui();
+  const q=snr>=6?'良好':snr>=3?'普通':'偏弱';
+  $('status').textContent='校準完成（訊號強度：'+q+'）。請開始按壓，第一下開始計時 60 秒'+(snr<3?'（手機靠近按鍵會更準）':'');
+  $('dots').textContent='●●●';
+}
+function calFail(){
+  cal=null; calThr=null; state='wait'; applyParams(); ui();
+  $('dots').textContent='';
+  $('status').textContent='校準失敗：沒聽到足夠的按鍵聲。已改用預設靈敏度；手機靠近按鍵後可按「重新校準」';
+}
+function calSkip(){
+  cal=null; calThr=null; state='wait'; applyParams(); ui();
+  $('dots').textContent='';
+  $('status').textContent='已略過校準。請開始按壓，第一下開始計時 60 秒';
+}
+
+// ---------- 計時與計數 ----------
+function onBeat(tms){
+  if(state==='done'||state==='calib')return;
+  if(state==='wait'){
+    t0=tms; startWall=performance.now(); times=[0]; state='run';
+    timer=setInterval(tick,100); lockScreen(); ui();
+    $('dots').textContent='';
+    $('status').textContent='開始計時！保持節奏';
+  } else {
+    const rel=tms-t0;
+    if(rel>DUR){ finish(); return }
+    times.push(rel);
+  }
+  const n=times.length;
+  $('cnt').textContent=n; $('cnt').classList.remove('pulse'); void $('cnt').offsetWidth; $('cnt').classList.add('pulse');
+  if(n>=2){
+    const k=Math.min(6,n);
+    const live=(k-1)/((times[n-1]-times[n-k])/60000);
+    const avg=(n-1)/(times[n-1]/60000);
+    $('bpm').textContent=Math.round(live); $('bpm').style.color=color(live);
+    $('avg').textContent=Math.round(avg);  $('avg').style.color=color(avg);
+    $('status').textContent=live>HIGH?'太快了，放慢一點':live<LOW?'太慢了，加快一點':'節奏很好，保持！';
+  }
+  drawChart();
+}
+function tick(){
+  const el=performance.now()-startWall;
+  $('time').textContent=Math.max(0,Math.ceil((DUR-el)/1000));
+  $('pg').style.width=Math.min(100,el/DUR*100)+'%';
+  const last=times[times.length-1]||0;
+  if(el-last>PAUSE && state==='run') $('status').textContent='⚠ 中斷中，請繼續按壓！';
+  if(el>=DUR) finish();
+}
+
+// ---------- 結算 ----------
+function finish(){
+  if(state!=='run')return;
+  state='done'; clearInterval(timer); unlockScreen(); ui();
+  const elapsed=Math.min(DUR,performance.now()-startWall);
+  $('time').textContent='0'; $('pg').style.width=(elapsed/DUR*100)+'%';
+  const n=times.length, last=times[n-1];
+  const ivs=[]; for(let i=1;i<n;i++)ivs.push(times[i]-times[i-1]);
+  const rate=n>1?(n-1)/(last/60000):0;
+  const bpms=ivs.map(v=>60000/v);
+  const inr=bpms.filter(b=>b>=LOW&&b<=HIGH).length;
+  const pct=ivs.length?Math.round(inr/ivs.length*100):0;
+  const mean=ivs.length?ivs.reduce((a,b)=>a+b,0)/ivs.length:0;
+  const sd=ivs.length?Math.sqrt(ivs.reduce((a,b)=>a+(b-mean)**2,0)/ivs.length):0;
+  const cv=mean?sd/mean*100:0;
+  let pauseN=0,pauseMs=0;
+  ivs.forEach(v=>{if(v>PAUSE){pauseN++;pauseMs+=v}});
+  if(elapsed-last>PAUSE){pauseN++;pauseMs+=elapsed-last}
+  const ccf=Math.max(0,1-pauseMs/elapsed);
+  const seg=[];
+  for(let k=0;k<6;k++){
+    const len=Math.min(10000,Math.max(0,elapsed-k*10000));
+    if(len<3000){seg.push(null);continue}
+    const c=times.filter(t=>t>=k*10000&&t<(k+1)*10000).length;
+    seg.push(c*60000/len);
+  }
+  $('segs').innerHTML=seg.map((r,k)=>`<div><b style="color:${r==null?'':color(r)}">${r==null?'--':Math.round(r)}</b>${k*10}–${k*10+10}s</div>`).join('');
+  let fatigue='—';
+  if(elapsed>=55000){
+    const a=times.filter(t=>t<20000).length*3, b=times.filter(t=>t>=40000&&t<60000).length*3;
+    const d=b-a;
+    fatigue=(d>=0?'+':'')+d+' 下/分'+(d<=-10?' ⚠':'');
+  }
+  let score=Math.round(pct*0.5+Math.max(0,100-cv*4)*0.25+ccf*100*0.25);
+  score=Math.max(0,Math.min(100,score));
+  $('result').style.display='block';
+  $('rtitle').textContent='1 分鐘完成！得分 '+score+' 分';
+  $('rtable').innerHTML=
+   `<tr><td>按壓總數</td><td>${n} 下（${(elapsed/1000).toFixed(0)} 秒）</td></tr>`+
+   `<tr><td>平均速率</td><td style="color:${color(rate)}">${rate.toFixed(0)} 下/分 ${(rate>=LOW&&rate<=HIGH)?'✔':'✘'}</td></tr>`+
+   `<tr><td>落在 100–120 的比例</td><td>${inr} / ${ivs.length}（${pct}%）</td></tr>`+
+   `<tr><td>節奏穩定度（間隔變異）</td><td>${cv.toFixed(1)} %</td></tr>`+
+   `<tr><td>最快 / 最慢</td><td>${bpms.length?Math.round(Math.max(...bpms))+' / '+Math.round(Math.min(...bpms)):'--'}</td></tr>`+
+   `<tr><td>中斷（&gt;1.5 秒）</td><td>${pauseN} 次 / ${(pauseMs/1000).toFixed(1)} 秒</td></tr>`+
+   `<tr><td>按壓時間比（目標 ≥ 80%）</td><td style="color:${ccf>=0.8?'#2ecc71':ccf>=0.6?'#f1c40f':'#e74c3c'}">${Math.round(ccf*100)} %</td></tr>`+
+   `<tr><td>疲勞（後 20 秒 − 前 20 秒）</td><td>${fatigue}</td></tr>`;
+  let msg=rate>HIGH?'整體偏快，每下約 0.5–0.6 秒。':rate<LOW?'整體偏慢，請加快節奏。':'平均速率合格。';
+  if(cv>12) msg+=' 節奏起伏較大，試著跟固定節拍。';
+  if(ccf<0.8) msg+=' 中斷偏多，盡量不要停手。';
+  $('rmsg').textContent=msg;
+  $('status').textContent='完成！按「重新開始」再練一次';
+
+  // 紀錄與排名（只收完整 60 秒）
+  const rk=$('rank');
+  if(elapsed>=DUR){
+    const name=curName();
+    const recs=loadRec();
+    const prev=recs.filter(r=>nk(r.name)===nk(name));
+    const rec={name:name,ts:Date.now(),score:score,n:n,rate:Math.round(rate),pct:pct,cv:+cv.toFixed(1),ccf:Math.round(ccf*100)};
+    recs.push(rec); saveRec(recs);
+    const list=bestByName(recs);
+    const idx=list.findIndex(b=>nk(b.name)===nk(name));
+    let t=name+'：排行榜第 '+(idx+1)+' 名（共 '+list.length+' 人，每人以最佳成績計）';
+    if(prev.length){
+      const d=score-prev[prev.length-1].score;
+      t+='。較上次 '+(d>=0?'+':'')+d+' 分';
+      if(score>Math.max(...prev.map(r=>r.score))) t+='，🎉 個人新紀錄！';
+    } else t+='。這是你的第一筆紀錄';
+    rk.textContent=t; rk.style.display='block';
+    updateNames(); renderRec();
+  } else {
+    rk.textContent='未滿 1 分鐘，這次不列入紀錄'; rk.style.display='block';
+  }
+  if(navigator.vibrate)navigator.vibrate(300);
+  drawChart();
+  try{$('result').scrollIntoView({behavior:'smooth',block:'start'})}catch(e){}
+}
+
+function resetData(){
+  if(state==='calib'){startCalib();return}
+  clearInterval(timer); unlockScreen();
+  times=[]; state='wait';
+  $('cnt').textContent='0';$('bpm').textContent='--';$('avg').textContent='--';$('time').textContent='60';
+  $('bpm').style.color=$('avg').style.color='';
+  $('pg').style.width='0';
+  $('result').style.display='none';
+  $('rank').style.display='none';
+  $('dots').textContent='';
+  $('status').textContent=listening?'請開始按壓，第一下開始計時 60 秒':'按「開始聆聽」，先做校準，再開始 60 秒按壓';
+  ui(); drawChart();
+}
+
+// ---------- 圖表 ----------
+function drawChart(){
+  const c=$('chart'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+  if(!w)return;
+  if(c.width!==Math.round(w*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
+  const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  const L=28,R=6,T=6,B=16;
+  const X=t=>L+(w-L-R)*t/DUR;
+  const Y=b=>T+(h-T-B)*(1-(Math.min(170,Math.max(50,b))-50)/120);
+  g.fillStyle='rgba(46,204,113,.14)'; g.fillRect(L,Y(HIGH),w-L-R,Y(LOW)-Y(HIGH));
+  g.font='10px sans-serif'; g.fillStyle='#8a98a6'; g.strokeStyle='#2a3541'; g.lineWidth=1;
+  [60,100,120,160].forEach(v=>{g.beginPath();g.moveTo(L,Y(v));g.lineTo(w-R,Y(v));g.stroke();g.textAlign='right';g.fillText(v,L-4,Y(v)+3)});
+  g.textAlign='center';
+  for(let s=0;s<=60;s+=10)g.fillText(s,X(s*1000),h-3);
+  const n=times.length; if(n<2)return;
+  for(let i=1;i<n;i++){
+    const b=60000/(times[i]-times[i-1]);
+    g.fillStyle=color(b); g.beginPath(); g.arc(X(times[i]),Y(b),2.5,0,7); g.fill();
+  }
+  g.strokeStyle='#e8eef4'; g.lineWidth=1.6; g.beginPath();
+  for(let i=1;i<n;i++){
+    const k=Math.min(5,i), b=k/((times[i]-times[i-k])/60000);
+    i===1?g.moveTo(X(times[i]),Y(b)):g.lineTo(X(times[i]),Y(b));
+  }
+  g.stroke();
+}
+window.addEventListener('resize',drawChart);
+
+// ---------- 紀錄、排名、進步 ----------
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function loadRec(){try{const a=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
+function saveRec(a){try{localStorage.setItem(KEY,JSON.stringify(a.slice(-500)))}catch(e){}}
+const nk=s=>String(s).toLowerCase();
+function curName(){return $('name').value.trim().slice(0,12)||'匿名'}
+const cmp=(a,b)=>b.score-a.score||b.pct-a.pct||a.ts-b.ts;
+function bestByName(recs){
+  const m={},cnt={};
+  recs.forEach(r=>{
+    const k=nk(r.name); cnt[k]=(cnt[k]||0)+1;
+    if(!m[k]||cmp(r,m[k])<0) m[k]=r;
+  });
+  return Object.keys(m).map(k=>Object.assign({},m[k],{n:cnt[k]})).sort(cmp);
+}
+function fmtDate(ts){
+  const d=new Date(ts),p=x=>String(x).padStart(2,'0');
+  return (d.getMonth()+1)+'/'+d.getDate()+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
+function updateNames(){
+  const dl=$('names'); dl.textContent='';
+  const seen={};
+  loadRec().forEach(r=>{const k=nk(r.name);if(!seen[k]){seen[k]=1;const o=el('option');o.value=r.name;dl.appendChild(o)}});
+}
+function scoreColor(s){return s>=80?'#2ecc71':s>=60?'#f1c40f':'#e74c3c'}
+function renderRec(){
+  $('tabRank').className=view==='rank'?'on':'';
+  $('tabMe').className=view==='me'?'on':'';
+  const body=$('recBody'); body.textContent='';
+  const recs=loadRec();
+  if(view==='rank'){
+    const list=bestByName(recs);
+    if(!list.length){body.appendChild(el('div','cap2','還沒有紀錄。完成一次完整 1 分鐘按壓後會自動記錄。'));return}
+    const t=el('table','rk'), hd=el('tr');
+    ['名次','姓名','最佳','次數','速率'].forEach(h=>hd.appendChild(el('th',null,h)));
+    t.appendChild(hd);
+    const me=nk(curName());
+    list.slice(0,15).forEach((b,i)=>{
+      const tr=el('tr', nk(b.name)===me?'me':'');
+      tr.appendChild(el('td',null,['🥇','🥈','🥉'][i]||String(i+1)));
+      tr.appendChild(el('td',null,b.name));
+      tr.appendChild(el('td',null,b.score+' 分'));
+      tr.appendChild(el('td',null,b.n+' 次'));
+      tr.appendChild(el('td',null,b.rate+' 下/分'));
+      t.appendChild(tr);
+    });
+    body.appendChild(t);
+  } else {
+    const nm=curName(), mine=recs.filter(r=>nk(r.name)===nk(nm));
+    if(!mine.length){body.appendChild(el('div','cap2',nm+' 還沒有紀錄。上方輸入姓名後完成一次 1 分鐘按壓即可。'));return}
+    const sc=mine.map(r=>r.score), best=Math.max(...sc), avg=Math.round(sc.reduce((a,b)=>a+b,0)/sc.length);
+    let s=nm+'：共 '+mine.length+' 次，最佳 '+best+' 分，平均 '+avg+' 分';
+    if(mine.length>=2){const d=sc[sc.length-1]-sc[sc.length-2];s+='，最近一次較前一次 '+(d>=0?'+':'')+d+' 分'}
+    body.appendChild(el('div','cap2',s));
+    mine.slice(-8).reverse().forEach(r=>{
+      const h=el('div','hist',fmtDate(r.ts)+' · '+r.score+' 分 · '+r.rate+' 下/分 · 範圍內 '+r.pct+'%');
+      const bar=el('i'); bar.style.width=r.score+'%'; bar.style.background=scoreColor(r.score);
+      h.appendChild(bar); body.appendChild(h);
+    });
+  }
+}
+function exportCsv(){
+  const rows=[['姓名','時間','得分','按壓總數','平均速率','100-120比例%','穩定度CV%','按壓時間比%']];
+  loadRec().forEach(r=>rows.push([r.name,new Date(r.ts).toLocaleString('zh-TW',{hour12:false}),r.score,r.n,r.rate,r.pct,r.cv,r.ccf]));
+  const csv='﻿'+rows.map(r=>r.map(v=>{
+    let s=String(v); if(/^[=+\-@]/.test(s))s="'"+s;
+    return '"'+s.replace(/"/g,'""')+'"';
+  }).join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='cpr-records.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+$('tabRank').onclick=()=>{view='rank';renderRec()};
+$('tabMe').onclick=()=>{view='me';renderRec()};
+$('exp').onclick=exportCsv;
+$('clr').onclick=()=>{ if(confirm('確定清除這台裝置上的全部紀錄？')){ try{localStorage.removeItem(KEY)}catch(e){} updateNames(); renderRec() } };
+$('name').oninput=()=>{ try{localStorage.setItem(NKEY,$('name').value)}catch(e){} if(view==='me')renderRec(); };
+
+// ---------- 按鈕 ----------
+$('start').onclick=async()=>{
+  if(!listening){
+    if(await startListen()){ $('start').textContent='⏹ 停止聆聽'; resetData(); startCalib(); }
+  } else {
+    if(state==='run') finish();
+    stopListen(); cal=null; calThr=null; if(state==='calib')state='wait';
+    $('start').textContent='🎤 開始聆聽'; $('dots').textContent='';
+    if(state!=='done')$('status').textContent='已停止聆聽'; ui();
+  }
+};
+$('recal').onclick=()=>{ resetData(); startCalib(); };
+$('skip').onclick=calSkip;
+$('stop').onclick=()=>{ if(state==='run') finish(); };
+$('reset').onclick=resetData;
+$('tap').onclick=()=>onBeat(performance.now());
+
+try{$('name').value=localStorage.getItem(NKEY)||''}catch(e){}
+updateNames(); renderRec(); ui(); drawChart();
+</script>
+</body>
+</html>
